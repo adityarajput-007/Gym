@@ -1,0 +1,152 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Iron Club – Gym Members</title>
+<meta name="claude:search" content="A gym membership tracker. Add members with a monthly plan, see who is expiring or expired, filter by month and renew. Dark gym theme with floating dumbbells and weight plates.">
+<link href="https://fonts.googleapis.com/css2?family=Teko:wght@600&family=Mukta:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+*{box-sizing:inherit}
+body{margin:0;background:#17191d;color:#f4f4f0;font:16px/1.4 Mukta,sans-serif}
+#bg{position:fixed;inset:0;overflow:hidden;pointer-events:none;background:repeating-linear-gradient(45deg,#17191d 0 14px,#1b1e23 14px 28px)}
+#bg svg{position:absolute;top:100%;opacity:.17;animation:up linear infinite}
+@keyframes up{to{transform:translateY(-130vh) rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#bg svg{animation:none;top:40%}}
+main{position:relative;max-width:560px;margin:auto;padding:16px}
+h1{font:600 54px/1 Teko,sans-serif;margin:0;border-bottom:8px solid #e5322d}
+h2{font:600 28px Teko,sans-serif;margin:20px 0 8px}
+input,select,button{font:inherit;color:inherit;background:#23262c;border:2px solid #444a54;border-radius:6px;padding:9px;width:100%}
+button{background:#e5322d;border-color:#e5322d;font-weight:700;cursor:pointer;color:#fff}
+label{display:block;margin-top:8px}
+.row{display:flex;gap:8px}.row>*{flex:1;min-width:0}
+.card{background:#23262cee;border-left:10px solid #2f9e5b;border-radius:6px;padding:12px;margin:10px 0;overflow-wrap:anywhere}
+.soon{border-color:#f2b90c}.over{border-color:#e5322d}
+.card button{background:none;border-color:#666;color:#f4f4f0}
+nav{margin-top:12px;gap:4px!important}nav button{padding:9px 2px;font-size:14px}
+#alert{margin-top:12px}
+table{width:100%;border-collapse:collapse;background:#23262cee;overflow-wrap:anywhere}th,td{border:1px solid #444a54;padding:6px;text-align:left}
+</style>
+<div id="bg"></div>
+<main>
+<h1>UNISEX GYM</h1>
+<div id="alert" role="status"></div>
+<nav class="row"><button>Dashboard</button><button>Add</button><button>Members</button><button>Reports</button></nav>
+<div id="msg" role="status">Loading data…</div>
+<section>
+<h2>Earnings dashboard</h2>
+<div id="dash"></div>
+<div id="summary"></div>
+</section>
+<section hidden>
+<h2>New member</h2>
+<label>Name<input id="n" maxlength="60"></label>
+<label>Phone<input id="p" type="tel" maxlength="15"></label>
+<div class="row"><label>Start date<input id="s" type="date"></label>
+<label>Plan<select id="m"><option value="1">1 month</option><option value="3">3 month</option><option value="6">6 month</option><option value="12">12 month</option></select></label></div>
+<label>Fees (₹)<input id="f" type="number" min="0"></label>
+<p><button id="add" disabled>Add member</button></p>
+</section>
+<section hidden>
+<h2>Members</h2>
+<div class="row"><label>Expiry month<input id="mon" type="month"></label>
+<label>Status<select id="st"><option value="">All</option><option value="ok">Active</option><option value="soon">Expiring in 7 days</option><option value="over">Expired</option></select></label></div>
+<div id="list"></div>
+</section>
+<section hidden>
+<h2>Monthly report</h2>
+<label>Report month<input id="rm" type="month"></label>
+<div id="report"></div>
+<h2>Member-wise report</h2>
+<div id="mw"></div>
+</section>
+</main>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const tabs=document.querySelectorAll('nav button');
+function tab(n){tabs.forEach((b,i)=>{b.style.background=i==n?'#e5322d':'#23262c';b.setAttribute('aria-pressed',i==n);document.querySelectorAll('section')[i].hidden=i!=n})}
+tabs.forEach((b,i)=>b.onclick=()=>tab(i));tab(0);
+const bell='<path d="M5 20h50M5 10v20M13 3v34M47 3v34M55 10v20" stroke="#f4f4f0" stroke-width="6" fill="none"/>';
+const plate=c=>`<circle cx="30" cy="20" r="16" fill="none" stroke="${c}" stroke-width="8"/>`;
+for(let i=0;i<9;i++){$('bg').insertAdjacentHTML('beforeend',`<svg viewBox="0 0 60 40" width="${70+i%3*35}" style="left:${i*23%92}%;animation-duration:${16+i%4*6}s;animation-delay:-${i*3.7}s">${i%2?plate(['#e5322d','#2d6fe5','#f2b90c'][i%3]):bell}</svg>`)}
+const iso=d=>[d.getFullYear(),d.getMonth()+1,d.getDate()].map(x=>String(x).padStart(2,'0')).join('-');
+const date=s=>{const[y,m,d]=s.split('-');return new Date(y,m-1,d)};
+function end(s,m){const d=date(s),e=new Date(d.getFullYear(),d.getMonth()+ +m,1);e.setDate(Math.min(d.getDate(),new Date(e.getFullYear(),e.getMonth()+1,0).getDate()));return iso(e)}
+const left=x=>Math.round((date(x.e)-date(iso(new Date())))/864e5);
+const state=x=>left(x)<=0?'over':left(x)<=7?'soon':'ok';
+let all=[],col=null,warned=false;
+function el(tag,text,parent,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;parent.append(e);return e}
+function render(){
+const due=all.filter(x=>state(x)!='ok').sort((a,b)=>left(a)-left(b));
+const a=$('alert');a.textContent='';
+if(due.length){const c=el('div','',a,'card over');el('b',`🔔 ${due.length} subscription(s) need attention`,c);
+due.forEach(x=>el('div',x.n+(left(x)<0?` – expired ${-left(x)} day(s) ago`:left(x)==0?' – expires today':` – ${left(x)} day(s) left`),c))}
+const L=$('list');L.textContent='';
+const show=all.filter(x=>(!$('mon').value||x.e.startsWith($('mon').value))&&(!$('st').value||state(x)==$('st').value)).sort((a,b)=>a.e.localeCompare(b.e));
+if(!show.length)el('p','No members here.',L);
+show.forEach(x=>{const c=el('div','',L,'card '+state(x));el('b',x.n+(x.p?' · '+x.p:''),c);
+el('div',`${x.m} month plan, ₹${x.f||0}`,c);
+el('div',`${date(x.s).toLocaleDateString('en-IN')} to ${date(x.e).toLocaleDateString('en-IN')}`,c);
+const r=el('div','',c,'row');
+el('button',`Renew ${x.m} month`,r).onclick=()=>{const t=iso(new Date()),s=x.e>t?x.e:t;save({...x,s,e:end(s,x.m),h:hist(x).concat({s,m:x.m,f:x.f})})};
+const d=el('button','Delete',r);d.onclick=()=>{if(d.textContent=='Delete'){d.textContent='Confirm delete?';return}remove(x.id)}})
+report();
+if(due.length&&!warned){warned=true;navigator.vibrate?.(200)}}
+const hist=x=>x.h||[{s:x.s,m:x.m,f:x.f}];
+const sum=a=>a.reduce((t,r)=>t+(+r.f||0),0);
+function table(parent,heads,rows){const t=el('table','',parent);[heads,...rows].forEach((r,i)=>{const tr=el('tr','',t);r.forEach(v=>el(i?'td':'th',v,tr))})}
+function report(){
+const rows=all.flatMap(x=>hist(x).map(h=>({...h,n:x.n}))).sort((a,b)=>a.s.localeCompare(b.s));
+const R=$('report');R.textContent='';
+const now=rows.filter(r=>r.s.startsWith($('rm').value));
+el('p',`${now.length} membership(s) · Total fees ₹${sum(now)}`,R);
+el('p',[1,3,6,12].map(m=>`${m} month: ${now.filter(r=>r.m==m).length}`).join(' | '),R);
+if(now.length)table(R,['Name','Plan','Start','Fees'],now.map(r=>[r.n,r.m+' month',date(r.s).toLocaleDateString('en-IN'),'₹'+(r.f||0)]));
+const name=k=>date(k+'-01').toLocaleDateString('en-IN',{month:'short',year:'numeric'});
+const rs=v=>'₹'+v.toLocaleString('en-IN');
+const M=$('mw');M.textContent='';
+if(rows.length)table(M,['Member','Fees','Month'],[...rows].sort((a,b)=>a.n.localeCompare(b.n)||a.s.localeCompare(b.s)).map(r=>[r.n,rs(+r.f||0),name(r.s.slice(0,7))+' ('+r.m+' month)']));
+else el('p','No memberships yet.',M);
+const D=$('dash');D.textContent='';
+const cur=iso(new Date()).slice(0,7);
+[['This month',rs(sum(rows.filter(r=>r.s.startsWith(cur))))],['Total earnings',rs(sum(rows))],['Active members',all.filter(x=>left(x)>0).length]].forEach(([k,v])=>{const c=el('div',k+': ',D,'card');el('b',v,c)});
+const S=$('summary');S.textContent='';
+const months=[...new Set(rows.map(r=>r.s.slice(0,7)))].reverse();
+const max=Math.max(1,...months.map(k=>sum(rows.filter(r=>r.s.startsWith(k)))));
+months.forEach(k=>{const a=rows.filter(r=>r.s.startsWith(k));el('div',`${name(k)}: ${rs(sum(a))} · ${a.length} membership(s)`,S);el('div','',S).style.cssText=`height:12px;margin-bottom:8px;background:#f2b90c;border-radius:4px;width:${sum(a)/max*100}%`})}
+const local=()=>{try{localStorage.setItem('gym',JSON.stringify(all));return true}catch{return false}};
+async function save(x){try{if(col){const{id,...d}=x;await col.doc(id).set(d)}else{all=all.filter(y=>y.id!=x.id).concat(x);if(!local())throw 0;render()}$('msg').textContent=x.n+' saved.';return true}catch{$('msg').textContent='Could not save. Please try again.';return false}}
+async function remove(id){try{if(col)await col.doc(id).delete();else{all=all.filter(y=>y.id!=id);local();render()}}catch{$('msg').textContent='Could not delete. Please try again.'}}
+$('add').onclick=async()=>{const n=$('n').value.trim(),s=$('s').value,m=+$('m').value;
+if(!n||!s){$('msg').textContent='Enter a name and start date.';return}
+if(await save({id:'m'+Date.now(),n,p:$('p').value,s,m,f:$('f').value,e:end(s,m)}))$('n').value=$('p').value=$('f').value=''};
+$('rm').value=iso(new Date()).slice(0,7);
+$('mon').oninput=$('st').oninput=$('rm').oninput=render;
+$('s').value=iso(new Date());
+function ready(t){$('add').disabled=false;$('msg').textContent=t||''}
+function useLocal(){try{all=JSON.parse(localStorage.getItem('gym'))||[]}catch{}ready('Data will be saved only on this phone/browser.');render()}
+// ====== Yahan apna Firebase config paste karein ======
+const firebaseConfig={apiKey:"AIzaSyD84b3BCcb5-IrPe7NyN9J_LNdV6tolZnY",authDomain:"gym-app-5a207.firebaseapp.com",projectId:"gym-app-5a207",appId:"1:515441783009:web:5301e0b00b1dc4b73107a0"};
+// =====================================================
+const main=document.querySelector('main');main.hidden=true;
+const box=document.createElement('div');
+box.style.cssText='position:relative;max-width:360px;margin:60px auto;padding:16px';
+box.innerHTML='<h2>Login</h2><input id="em" type="email" placeholder="Email"><p><input id="pw" type="password" placeholder="Password"></p><button id="go">Login</button><p id="lm" role="status"></p>';
+document.body.append(box);
+const note=t=>{$('lm').textContent=t};
+if(!window.firebase){note('Internet on karke app dobara kholein.')}else{
+firebase.initializeApp(firebaseConfig);
+const auth=firebase.auth(),fs=firebase.firestore();
+let stop=null;
+const lock=t=>{main.hidden=true;box.hidden=false;all=[];note(t)};
+$('go').onclick=()=>auth.signInWithEmailAndPassword($('em').value.trim(),$('pw').value).catch(()=>note('Login nahi hua. Email, password aur internet check karein.'));
+auth.onAuthStateChanged(u=>{if(stop){stop();stop=null}
+if(!u)return lock('');
+col=fs.collection('users/'+u.uid+'/members');
+stop=col.onSnapshot(q=>{box.hidden=true;main.hidden=false;all=q.docs.map(d=>({...d.data(),id:d.id}));ready('');render()},
+e=>lock(e.code=='permission-denied'?'Aapka trial/plan khatam ho gaya hai. Renew ke liye humse contact karein.':'Data load nahi hua. App dobara kholein.'))});
+}
+setInterval(render,36e5);
+</script>
